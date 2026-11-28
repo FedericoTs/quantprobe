@@ -739,9 +739,11 @@ def moe_split_flags(frac, n_layer, host_gb=None, ram_gb=None):
     # --no-mmap for the same reason the all-experts row carries it: llama.cpp itself warns that
     # tensor overrides to CPU with mmap enabled cost performance. Measured 2026-07-26 on this
     # split placement: 16.45 tok/s with mmap vs 18.70 without (+13.7%). Gated by U-23 above.
-    use_nm = True if host_gb is None or ram_gb is None else mmap_decision(host_gb, ram_gb)[0]
-    return '-ngl 99 -ot "blk\\.({})\\.ffn_.*_exps\\.=CPU"{}'.format(
-        "|".join(str(i) for i in range(k, n_layer)), f" {NO_MMAP}" if use_nm else ""
+    # mmap stays off on every split. mmap_decision answers True whatever the RAM share since
+    # U-23's remedy was refuted (2.9x slower with mmap); the RAM-tight case is priced in the
+    # row's note instead. host_gb/ram_gb are accepted for the callers that pass them.
+    return '-ngl 99 -ot "blk\\.({})\\.ffn_.*_exps\\.=CPU" {}'.format(
+        "|".join(str(i) for i in range(k, n_layer)), NO_MMAP
     )
 
 
@@ -1508,8 +1510,6 @@ def evaluate(
     # kinds, waterfall). 0.0 unless a real GGUF was scanned, so presets are untouched. C-13:
     # this is the CODEBOOK share, not every format named IQ - IQ4_NL is Q4_0-class (#70).
     eta_r /= 1.0 + codebook_share * IQ_CPU_TG_PENALTY
-    if gl is None:
-        gl = geta * 0.6
     # The sub-4-bit GPU DECODE collapse does not exist. It was gated on bit-width (`bits >= 4`),
     # which made 3.99 bits predict 8.75x slower than 4.00. Pre-registration #16 measured decode
     # all-in-VRAM across three formats and 1.13-3.51 bits and found no collapse anywhere:
@@ -1520,13 +1520,13 @@ def evaluate(
     # What IS real is a PREFILL effect, and it is format-dependent, not bit-width-dependent: on a
     # matched pair (same model, same card) IQ3_XS costs 6.80x in prefill but only 1.55x in decode
     # - IQ dequant is compute, prefill is compute-bound, decode is bandwidth-bound and hides it.
-    # `gl` is retained in the machine table for the prefill model; it must not gate decode.
-    geta_w = geta
+    # `gl` is retained in the machine table for the prefill model; it must not gate decode, so
+    # evaluate() accepts it for its callers and never reads it.
     out = []
     if vc > 0 and size + kv_gb <= vc * 0.90:
         # Every row below also records WHICH RESOURCE each term spends its seconds on (prereg #88).
         # The arithmetic is untouched - the terms are the same expressions, named.
-        t_vram = act / (geta_w * vb) + kv_gb / (ETA_KV * vb)
+        t_vram = act / (geta * vb) + kv_gb / (ETA_KV * vb)
         out.append(Row("all in VRAM", 1 / t_vram, None, "-ngl 99", {"vram_bw": t_vram}))
     if moe and vc > 0:
         # KV sits with attention in VRAM. The buffer term was a flat 1.2 GB estimate from before
@@ -1649,13 +1649,12 @@ def evaluate(
             # read the kv_t term above prices - and it dominates at depth. Validated out-of-sample
             # (14B, 30 CPU layers, d8192: staked 1.53 against the un-termed 3.30, measured 1.36).
             cpu_attn_t = (n_layer - gpu_layers) * ctx * CPU_ATTN_S_PER_POS_LAYER
-            d_vram = g * act / (geta_w * vb) + g * kv_gb / (ETA_KV * vb)
+            d_vram = g * act / (geta * vb) + g * kv_gb / (ETA_KV * vb)
             d_ram = (1 - g) * act / (eta_r * rb) + (1 - g) * kv_gb / (ETA_KV * rb)
             out.append(
                 Row(
                     f"split: {gpu_layers}/{n_layer} layers->VRAM, rest->RAM",
-                    1
-                    / (g * act / (geta_w * vb) + (1 - g) * act / (eta_r * rb) + kv_t + cpu_attn_t),
+                    1 / (g * act / (geta * vb) + (1 - g) * act / (eta_r * rb) + kv_t + cpu_attn_t),
                     None,
                     f"-ngl {gpu_layers}",
                     {"vram_bw": d_vram, "ram_bw": d_ram, "cpu_compute": cpu_attn_t},

@@ -98,14 +98,9 @@ def sh(cmd, dry, capture=False):
     if dry:
         return ""
     if capture:
-        return (
-            subprocess.run(cmd, capture_output=True, text=True, check=False).stdout
-            + subprocess.run(cmd, capture_output=True, text=True, check=False).stderr
-            if False
-            else subprocess.run(
-                cmd, capture_output=True, text=True, errors="replace", check=False
-            ).stdout
-        )
+        return subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace", check=False
+        ).stdout
     subprocess.run(cmd, check=False)
     return ""
 
@@ -417,8 +412,7 @@ def run(a):
         )
 
 
-def _band_re(lo, hi):
-    return "blk\\.(" + "|".join(str(i) for i in range(lo, hi + 1)) + ")\\.ffn_.*"
+_band_re = band_regex  # the same regex, once (it was a character-for-character copy)
 
 
 def build_depthaware(
