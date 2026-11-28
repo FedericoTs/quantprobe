@@ -1008,7 +1008,13 @@ def speculation_advice(moe, placement, row=None):
 
     Returns None when we have no measurement for the case rather than guessing.
     """
-    experts_offloaded = "exps=CPU" in (placement or "")
+    # The offload marker lives in the row's FLAGS (row[3]), not its name - run() passes the row
+    # name as `placement`, so checking only `placement` never fired and a hybrid MoE winner
+    # (attention in VRAM, every expert in RAM) printed no advice at all, while report, which
+    # checks the flags, printed the measured +3%/+11% for the same input.
+    experts_offloaded = "exps=CPU" in (placement or "") or (
+        row is not None and "exps=CPU" in (row[3] or "")
+    )
     # The headline, priced against the row it is about to be printed on. `head` is prose, not a
     # number, so a branch that quotes no headline (MoE offload) is unaffected.
     hx = spec_headline_x(moe, placement)

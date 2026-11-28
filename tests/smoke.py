@@ -4641,6 +4641,24 @@ def t_auto_imatrix_never_calibrates_on_the_eval_text():
     return None
 
 
+def t_hybrid_moe_winner_gets_its_measured_speculation_advice():
+    """speculation_advice looked for the offload marker ("exps=CPU") in the row NAME that run()
+    passes, but the marker lives in the row's FLAGS. A hybrid MoE winner (attention in VRAM,
+    every expert in RAM) fell through to "MoE fully resident: say nothing", while report - which
+    checks the flags - printed the measured +3% / +11% for the same input. The split-experts
+    row keeps its own advice (4.7x, measured on that placement, #28). Found by the audit."""
+    from quantprobe import plan as P
+
+    hybrid = ("hybrid: attention->VRAM, experts->RAM", 17.1, "", "-ngl 99 -ot exps=CPU -lm none")
+    split = ("split experts: 23%->VRAM, rest->RAM", 23.4, "",
+             '-ngl 99 -ot "blk\\.(9|10)\\.ffn_.*_exps\\.=CPU" -lm none')
+    assert "will NOT pay here" in (P.speculation_advice(True, hybrid[0], row=hybrid) or "")
+    assert "4.7x" in (P.speculation_advice(True, split[0], row=split) or "")
+    rc, out = cli("plan", "--model", "gpt-oss-120b", "--machine", "rtx-3090")
+    assert rc == 0 and "speculation will NOT pay here" in out, out[-500:]
+    return None
+
+
 def t_audit_ollama_finds_llama_bench_only_where_told():
     """find_llamabench ended by walking up to eight folders from the install directory, looking
     for this project's development build (tools/llamacpp-b10098/llama-bench.exe). On a pip
