@@ -4641,6 +4641,43 @@ def t_auto_imatrix_never_calibrates_on_the_eval_text():
     return None
 
 
+def t_server_cpus_are_recognised_by_their_real_name():
+    """ram_channels recognises HEDT/server CPUs by brand name, but detect() handed it
+    platform.processor() - "Intel64 Family 6 Model 158 Stepping 9, GenuineIntel" on Windows,
+    usually "x86_64" on Linux - so the wide branch could never fire and Threadripper/EPYC/Xeon
+    machines were priced dual-channel, 2-4x under their real RAM bandwidth, unless calibrated.
+    Found by the tech-debt audit. detect() must now pass the real brand (detect.cpu_brand)."""
+    import platform as _pf
+
+    from quantprobe import detect as d
+
+    if _pf.system() == "Darwin":
+        return "SKIP: macOS returns before the RAM-channel block"
+    epyc = d.cpu_brand_from_cpuinfo(
+        "processor\t: 0\nvendor_id\t: AuthenticAMD\nmodel name\t: AMD EPYC 9654 96-Core Processor\n")
+    assert epyc == "AMD EPYC 9654 96-Core Processor" and d.cpu_brand_from_cpuinfo("processor : 0") == ""
+    n, src = d.ram_channels(8, epyc)
+    assert n == 8 and "HEDT/server" in src, (n, src)
+    seen, real_rc = {}, d.ram_channels
+    saved = (d.cpu_brand, d.ram_channels, d.gpus, d.gpus_amd, d.gpus_other)
+
+    def spy(sticks, cpu):
+        seen["cpu"] = cpu
+        return real_rc(sticks, cpu)
+
+    d.cpu_brand = lambda: "AMD Ryzen Threadripper PRO 5975WX 32-Cores"
+    d.ram_channels = spy
+    d.gpus = d.gpus_amd = d.gpus_other = lambda *args, **kw: []
+    try:
+        with redirect_stdout(io.StringIO()):
+            d.detect()
+    finally:
+        d.cpu_brand, d.ram_channels, d.gpus, d.gpus_amd, d.gpus_other = saved
+    assert seen.get("cpu") == "AMD Ryzen Threadripper PRO 5975WX 32-Cores", \
+        f"detect() priced RAM channels from {seen.get('cpu')!r}, not the CPU's brand name"
+    return None
+
+
 def t_hybrid_moe_winner_gets_its_measured_speculation_advice():
     """speculation_advice looked for the offload marker ("exps=CPU") in the row NAME that run()
     passes, but the marker lives in the row's FLAGS. A hybrid MoE winner (attention in VRAM,

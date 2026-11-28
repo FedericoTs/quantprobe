@@ -408,6 +408,43 @@ def residency(model_bytes, free_gb=None):
     )
 
 
+def cpu_brand_from_cpuinfo(text):
+    """The `model name` of a Linux /proc/cpuinfo text, or ''. Pure, so it is testable anywhere."""
+    m = re.search(r"^model name\s*:\s*(.+)$", text or "", re.MULTILINE)
+    return m.group(1).strip() if m else ""
+
+
+def cpu_brand():
+    """The CPU's marketing name ("AMD Ryzen Threadripper PRO 5975WX"), which ram_channels
+    matches against WIDE_CPU.
+
+    platform.processor() is NOT that: on Windows it returns "Intel64 Family 6 Model 158
+    Stepping 9, GenuineIntel" and on Linux usually "x86_64" - no brand at all - so the
+    HEDT/server branch of ram_channels could never fire and those machines were priced as
+    dual-channel, 2-4x under their real RAM bandwidth, unless calibrated. Falls back to it
+    only when the real name cannot be read."""
+    if os.name == "nt":
+        try:
+            import winreg
+
+            key = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+                name = str(winreg.QueryValueEx(k, "ProcessorNameString")[0]).strip()
+            if name:
+                return name
+        except OSError:
+            pass
+    elif os.path.exists("/proc/cpuinfo"):
+        try:
+            with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as f:
+                name = cpu_brand_from_cpuinfo(f.read())
+            if name:
+                return name
+        except OSError:
+            pass
+    return platform.processor() or ""
+
+
 WIDE_CPU = (
     "threadripper",
     "epyc",
@@ -483,7 +520,7 @@ def detect():
     if total is None:
         total = 16.0
         notes.append("RAM capacity: 16 GB [default - detection failed]")
-    channels, chan_src = ram_channels(sticks, platform.processor())
+    channels, chan_src = ram_channels(sticks, cpu_brand())
     if mts:
         ram_bw = round(channels * mts * 8 / 1000)  # theoretical peak, preset convention
         notes.append(
