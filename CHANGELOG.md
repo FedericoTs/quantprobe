@@ -1,5 +1,54 @@
 # Changelog
 
+## v1.40.0 - 2026-11-28
+
+**A tech-debt audit of the whole package found nine bugs. All are fixed, each with a test that
+fails on the old code.** Four read-only audits covered the planner, the core and CLI modules, the
+runtime and platform layer, and the tests and tooling. Every reported defect was reproduced
+before anything changed. The full register, with what remains and in what order, is
+[docs/TECH_DEBT.md](docs/TECH_DEBT.md).
+
+**Fixes**
+- **`report` works on a calibrated machine.** `quantprobe report --gguf FILE`, the documented
+  use, crashed with an AttributeError on any machine that had run `calibrate`.
+- **`--vram` without `--vram-bw` no longer crashes** `run`, `bench`, `dashboard`, `optimize`,
+  `target` or `auto`. Each carried its own copy of the hardware resolution, without `plan`'s
+  guard. There is one guard now: it borrows this machine's GPU bandwidth and says so, or refuses
+  clearly.
+- **`--imatrix auto` calibrates on WikiText-2 train, never on the evaluation text.**
+  `probe --apply --imatrix auto`, and so every `auto --custom` build, passed the evaluation file
+  to llama-imatrix as its calibration corpus. That inflates any perplexity measured on that text
+  afterwards. Published results are unaffected: the pre-registrations calibrated on the train
+  split.
+- **`audit-ollama` finds llama-bench only where told.** It walked up to the drive root looking
+  for a development build, where a planted executable would have run. It also ignored
+  `--llama-dir` and `QUANTPROBE_LLAMA_DIR`.
+- **A hybrid MoE winner gets its measured speculation advice** in `plan`. It printed none, while
+  `report` printed it for the same input.
+- **HEDT and server CPUs are recognised by their real brand name.** Threadripper, EPYC and Xeon
+  machines were priced as dual-channel, 2–4× under their RAM bandwidth, unless calibrated.
+- **"RTX A1000" is no longer priced as an A100**, which was about 10× too fast. A GPU-table entry
+  no longer matches inside a longer number.
+- **A crashed calibration benchmark is never stored, and a failed `quantize` build no longer
+  reports success.** probe exited 0, and `auto --custom` announced a file that did not exist.
+- **`optimize` resolves atlas keys:** `--model qwen3.8-27b` was optimized as a generic 13B. It
+  also refuses an impossible `--max-quality`, naming the best reachable value instead of
+  crashing; this fixes `auto` too.
+
+**Under the hood.** None of this changes any output; that was verified over 438 deterministic
+CLI outputs, every `--help` included.
+- `cli.main` (446 lines) is one parser builder per command plus a dispatch table.
+- `plan.run` (390 lines) is ten section printers.
+- One llama.cpp locator for every command: `quantprobe/llamacpp.py`.
+- Verified dead code removed.
+
+**Tests and tooling**
+- The smoke runner names the line a failure came from and keeps going after a `SystemExit`.
+- It can run single tests (`python tests/smoke.py <name>`).
+- 16 tests that passed silently when they could not run now report as skips.
+- `verify.py` runs all four audit checks, and `findings.py` validates `E-` ids.
+- The sdist no longer ships the tests of the legacy `evocompress` package.
+
 ## v1.39.1 - 2026-11-27
 
 **`quantprobe run` works with current llama.cpp again.** Since llama.cpp b10584 (22 August 2026),
