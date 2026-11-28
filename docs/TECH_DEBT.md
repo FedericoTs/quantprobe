@@ -131,7 +131,7 @@ modules, the runtime and platform layer, and the tests and tooling.
 |---|---|---|---|---|---|
 | D1 | `docs/index.html` and `docs/simulator.html` are byte-identical copies kept in sync by hand, and only one is checked. | 3 | 3 | 1 | 30 |
 | D2 | Three backlogs: `FUTURE.md`, `docs/ROADMAP.md`, `docs/PRODUCT_GAPS.md`.<br>• README and QUICKSTART repeat the quickstart.<br>• Several pages cite v1.21 or older.<br>• The GitHub Pages folder holds social-media drafts and `NOTES_*`. | 2 | 1 | 2 | 12 |
-| D3 | The `__init__` docstring says "Three commands" (there are 15), and `plan --machine` help lists 5 of 17 presets. | 1 | 1 | 1 | 10 |
+| D3 | `plan --machine` help lists 5 of the 17 presets. (The `__init__` docstring's "Three commands" was fixed in v1.40.0; there are 15.) | 1 | 1 | 1 | 10 |
 
 ### Owner decisions (not technical calls)
 
