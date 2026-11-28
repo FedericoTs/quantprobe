@@ -1,32 +1,74 @@
-"""quantprobe CLI - probe / plan / fetch."""
+"""quantprobe CLI: the argument parser for every command, and the dispatch to its module.
+
+One `_add_<command>` per subcommand, called in the order `quantprobe --help` lists them; the
+hardware flags shared by run/bench/report/dashboard/audit-ollama/target/optimize/auto live in
+`_hw_args`. Command modules are imported only when their command runs.
+"""
 
 from __future__ import annotations
 
 import argparse
+import importlib
+import sys
 
 from .plan import MODELS as _MODELS
 from .plan import numlist
 
+# command -> (module, function it calls with the parsed arguments)
+DISPATCH = {
+    "probe": ("probe", "run"),
+    "plan": ("plan", "run"),
+    "run": ("runtime", "run"),
+    "bench": ("runtime", "bench"),
+    "report": ("report", "run"),
+    "dashboard": ("dashboard", "dashboard"),
+    "audit-ollama": ("ollama", "run"),
+    "target": ("target", "run"),
+    "quantize": ("probe", "quantize"),
+    "recipes": ("recipes", "run"),
+    "optimize": ("optimize", "run"),
+    "auto": ("auto", "run"),
+    "hw": ("detect", "run"),
+    "calibrate": ("calibrate", "run"),
+    "fetch": ("fetch", "run"),
+}
 
-def main():
-    import sys
 
-    try:
-        sys.stdout.reconfigure(errors="replace")
-    except Exception:
-        pass
-    from . import __version__
-
-    ap = argparse.ArgumentParser(
-        prog="quantprobe",
-        description="Probe-then-quantize for LLMs: fragility curves, placement plans, recipes. "
-        "Laws + evidence: github.com/FedericoTs/quantprobe",
+def _hw_args(sp):
+    """The model + machine flags every planning command takes."""
+    sp.add_argument("--model", default=None)
+    sp.add_argument("--machine", default=None)
+    sp.add_argument(
+        "--bits",
+        type=float,
+        default=None,
+        help="effective bits/weight (default: read from --gguf, else 2.5)",
     )
-    # Packagers and bug reports expect `--version`; before this it errored with
-    # `unrecognized arguments` and the number was only visible in the no-args banner.
-    ap.add_argument("--version", action="version", version=f"quantprobe {__version__}")
-    sub = ap.add_subparsers(dest="cmd")  # not required: bare `quantprobe` shows the banner + help
+    sp.add_argument("--total", type=float)
+    sp.add_argument("--active", type=float)
+    sp.add_argument("--always-active", type=float)
+    sp.add_argument("--vram", type=numlist)
+    sp.add_argument("--vram-bw", type=numlist)
+    sp.add_argument("--ram", type=float)
+    sp.add_argument("--ram-bw", type=float)
+    sp.add_argument("--disk-bw", type=numlist)
+    sp.add_argument(
+        "--ctx",
+        type=int,
+        default=0,
+        help="context depth for the prediction (Law 4 v2)",
+    )
+    sp.add_argument("--kv-per-pos", type=float, default=None, help="KV bytes per position in KB")
+    sp.add_argument("--llama-dir", default=None)
+    sp.add_argument("--dry", action="store_true")
+    sp.add_argument(
+        "--no-anchors",
+        action="store_true",
+        help="ignore calibrate's anchor runs; use the plain law constants",
+    )
 
+
+def _add_probe(sub):
     p = sub.add_parser(
         "probe", help="measure a GGUF's depth-fragility curve, emit the recipe (Law 3)"
     )
@@ -75,6 +117,8 @@ def main():
     )
     p.add_argument("--dry-run", action="store_true")
 
+
+def _add_plan(sub):
     q = sub.add_parser("plan", help="evaluate every bit/tier placement, predict tok/s (Law 4)")
     q.add_argument("--model", default=None, help="preset: " + " ".join(sorted(_MODELS)))
     q.add_argument("--machine", default=None, help="preset: 2016-xmp 2016 gaming ddr5 colibri")
@@ -115,46 +159,14 @@ def main():
         help="ignore calibrate's anchor runs; use the plain law constants",
     )
 
-    def hwargs(sp):
-        sp.add_argument("--model", default=None)
-        sp.add_argument("--machine", default=None)
-        sp.add_argument(
-            "--bits",
-            type=float,
-            default=None,
-            help="effective bits/weight (default: read from --gguf, else 2.5)",
-        )
-        sp.add_argument("--total", type=float)
-        sp.add_argument("--active", type=float)
-        sp.add_argument("--always-active", type=float)
-        sp.add_argument("--vram", type=numlist)
-        sp.add_argument("--vram-bw", type=numlist)
-        sp.add_argument("--ram", type=float)
-        sp.add_argument("--ram-bw", type=float)
-        sp.add_argument("--disk-bw", type=numlist)
-        sp.add_argument(
-            "--ctx",
-            type=int,
-            default=0,
-            help="context depth for the prediction (Law 4 v2)",
-        )
-        sp.add_argument(
-            "--kv-per-pos", type=float, default=None, help="KV bytes per position in KB"
-        )
-        sp.add_argument("--llama-dir", default=None)
-        sp.add_argument("--dry", action="store_true")
-        sp.add_argument(
-            "--no-anchors",
-            action="store_true",
-            help="ignore calibrate's anchor runs; use the plain law constants",
-        )
 
+def _add_run(sub):
     r = sub.add_parser(
         "run",
         help="plan the best placement, then launch llama.cpp chat with those flags",
     )
     r.add_argument("--gguf", required=True)
-    hwargs(r)
+    _hw_args(r)
     r.add_argument(
         "--serve",
         action="store_true",
@@ -162,12 +174,14 @@ def main():
     )
     r.add_argument("--extra", default=None, help="extra flags passed through to llama.cpp")
 
+
+def _add_bench(sub):
     b = sub.add_parser(
         "bench",
         help="measure real tok/s with the planned flags; print predicted vs measured",
     )
     b.add_argument("--gguf", required=True)
-    hwargs(b)
+    _hw_args(b)
     b.add_argument("--reps", type=int, default=3)
     b.add_argument(
         "--depth",
@@ -181,6 +195,8 @@ def main():
         help="print a pre-filled, opt-in GitHub issue with your predicted-vs-measured point (you review before submitting; nothing auto-sent)",
     )
 
+
+def _add_report(sub):
     rp = sub.add_parser(
         "report",
         help="one-page forwardable Markdown report: verdict, placement, "
@@ -191,7 +207,7 @@ def main():
         required=True,
         help="the file the report is about (autospec grounds every number)",
     )
-    hwargs(rp)  # --model/--machine/--bits/--ctx/... identical to run/bench
+    _hw_args(rp)  # --model/--machine/--bits/--ctx/... identical to run/bench
     rp.add_argument(
         "--out",
         default=None,
@@ -203,21 +219,25 @@ def main():
         help="a llama-bench log to quote as the [measured] column next to the prediction",
     )
 
+
+def _add_dashboard(sub):
     d = sub.add_parser(
         "dashboard",
         help="launch llama-server with planned flags + a live predicted-vs-measured chat page",
     )
     d.add_argument("--gguf", required=True)
-    hwargs(d)
+    _hw_args(d)
     d.add_argument("--port", type=int, default=8077)
     d.add_argument("--server-port", type=int, default=8090)
     d.add_argument("--no-open", action="store_true")
 
+
+def _add_audit_ollama(sub):
     o = sub.add_parser(
         "audit-ollama",
         help="price the models already in your ollama store, on this machine",
     )
-    hwargs(o)
+    _hw_args(o)
     o.add_argument(
         "--store",
         default=None,
@@ -229,18 +249,22 @@ def main():
         help="also RUN ollama and report its measured eval rate beside the prediction",
     )
 
+
+def _add_target(sub):
     g = sub.add_parser(
         "target",
         help="INVERSE planning: give a tok/s target, get the smartest feasible model + the speed-intelligence ladder",
     )
     g.add_argument("--tps", type=float, required=True, help="minimum tok/s you need")
-    hwargs(g)
+    _hw_args(g)
     g.add_argument(
         "--ladder",
         action="store_true",
         help="print the full speed-vs-intelligence ladder",
     )
 
+
+def _add_quantize(sub):
     z = sub.add_parser(
         "quantize",
         help="COMPRESS: build a depth-aware GGUF from a model (protect the fragile band, rest 2-bit)",
@@ -271,11 +295,15 @@ def main():
     z.add_argument("--llama-dir", default=None)
     z.add_argument("--dry", action="store_true")
 
+
+def _add_recipes(sub):
     sub.add_parser(
         "recipes",
         help="the community fragility atlas: bands already measured, so you can skip the probe",
     )
 
+
+def _add_optimize(sub):
     o = sub.add_parser(
         "optimize",
         help="cheapest path to a target speed: search bits x placement x KV x hardware over the law",
@@ -302,8 +330,10 @@ def main():
         action="store_true",
         help="include REAP-class pruned variants (domain-specialized: +39%% out-of-domain ppl measured)",
     )
-    hwargs(o)
+    _hw_args(o)
 
+
+def _add_auto(sub):
     au = sub.add_parser(
         "auto",
         help="ONE command: model in, running setup out - optimizer picks the bits, the closest quant is fetched, run command printed",
@@ -316,7 +346,7 @@ def main():
     )
     au.add_argument("--dir", default="./models", help="download directory (default ./models)")
     au.add_argument("--run", action="store_true", help="launch chat immediately after the download")
-    hwargs(au)
+    _hw_args(au)
     au.add_argument("--tps", type=float, default=None, help="target tok/s for the optimizer")
     au.add_argument("--max-quality", type=float, default=None)
     au.add_argument("--allow-prune", action="store_true")
@@ -340,6 +370,8 @@ def main():
     au.add_argument("--serve", action="store_true", help="with --run: llama-server instead of chat")
     au.add_argument("--extra", default=None)
 
+
+def _add_hw(sub):
     hwp = sub.add_parser(
         "hw",
         help="detect THIS machine's memory tiers (no flags needed); every value tagged with its source",
@@ -351,6 +383,8 @@ def main():
         help="also MEASURE sequential disk read on a real file (e.g. a GGUF)",
     )
 
+
+def _add_calibrate(sub):
     cal = sub.add_parser(
         "calibrate",
         help="MEASURE this machine's constants (RAM stream, disk, GPU boost health, decode anchor) - plan uses them automatically",
@@ -372,6 +406,8 @@ def main():
         help="folder containing llama-bench, if not on PATH",
     )
 
+
+def _add_fetch(sub):
     f = sub.add_parser("fetch", help="robust HF download (Range-resume, retry)")
     f.add_argument(
         "repo",
@@ -387,73 +423,60 @@ def main():
         help="re-download even if a same-named file exists (a stale local file with the same name once fed an incompatible draft model to llama-speculative - three crashed runs before the collision was spotted)",
     )
 
-    a = ap.parse_args()
+
+# The order `quantprobe --help` lists the commands in.
+COMMANDS = (
+    _add_probe,
+    _add_plan,
+    _add_run,
+    _add_bench,
+    _add_report,
+    _add_dashboard,
+    _add_audit_ollama,
+    _add_target,
+    _add_quantize,
+    _add_recipes,
+    _add_optimize,
+    _add_auto,
+    _add_hw,
+    _add_calibrate,
+    _add_fetch,
+)
+
+
+def build_parser():
+    from . import __version__
+
+    ap = argparse.ArgumentParser(
+        prog="quantprobe",
+        description="Probe-then-quantize for LLMs: fragility curves, placement plans, recipes. "
+        "Laws + evidence: github.com/FedericoTs/quantprobe",
+    )
+    # Packagers and bug reports expect `--version`; before this it errored with
+    # `unrecognized arguments` and the number was only visible in the no-args banner.
+    ap.add_argument("--version", action="version", version=f"quantprobe {__version__}")
+    sub = ap.add_subparsers(dest="cmd")  # not required: bare `quantprobe` shows the banner + help
+    for add in COMMANDS:
+        add(sub)
+    return ap
+
+
+def main(argv=None):
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except Exception:
+        pass
+    ap = build_parser()
+    a = ap.parse_args(argv)
     if a.cmd is None:
         from . import __version__, branding
 
         print(branding.banner("v" + __version__))
         ap.print_help()
         return
-    if a.cmd == "probe":
-        from . import probe
-
-        probe.run(a)
-    elif a.cmd == "plan":
-        from . import plan
-
-        plan.run(a)
-    elif a.cmd == "run":
-        from . import runtime
-
-        runtime.run(a)
-    elif a.cmd == "bench":
-        from . import runtime
-
-        runtime.bench(a)
-    elif a.cmd == "report":
-        from . import report
-
-        report.run(a)
-    elif a.cmd == "dashboard":
-        from . import dashboard
-
-        dashboard.dashboard(a)
-    elif a.cmd == "target":
-        from . import target
-
-        target.run(a)
-    elif a.cmd == "auto":
-        from . import auto
-
-        auto.run(a)
-    elif a.cmd == "optimize":
-        from . import optimize
-
-        optimize.run(a)
-    elif a.cmd == "hw":
-        from . import detect
-
-        detect.run(a)
-    elif a.cmd == "calibrate":
-        from . import calibrate
-
-        calibrate.run(a)
-    elif a.cmd == "recipes":
-        from . import recipes
-
-        recipes.run(a)
-    elif a.cmd == "quantize":
-        from . import probe
-
-        probe.quantize(a)
-    elif a.cmd == "audit-ollama":
-        from . import ollama as ollamamod
-
-        ollamamod.run(a)
-    else:
-        from . import fetch
-
-        fetch.run(a)
+    module, func = DISPATCH[a.cmd]
+    # Looked up on the module at call time, so a test that patches e.g. probe.run is honoured.
+    getattr(importlib.import_module("." + module, __package__), func)(a)
 
 
 if __name__ == "__main__":
