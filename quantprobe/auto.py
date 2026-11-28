@@ -145,20 +145,47 @@ def split_parts(first_part):
 WIKI_URL = "https://huggingface.co/datasets/ggml-org/ci/resolve/main/wikitext-2-raw-v1.zip"
 
 
-def ensure_eval(dest_dir):
-    """The held-out corpus for probing, fetched once (1.3 MB)."""
+def _wikitext_split(dest_dir, name, notice):
+    """One split of WikiText-2, extracted from the one zip and cached in dest_dir.
+
+    Written through a temporary name and renamed, so an interrupted download cannot leave a
+    truncated corpus that every later run would reuse as if it were whole."""
     import io
     import zipfile
 
-    path = os.path.join(dest_dir, "wiki.test.raw")
+    path = os.path.join(dest_dir, name)
     if os.path.isfile(path):
         return path
-    print("[quantprobe auto] fetching the WikiText-2 eval corpus (1.3 MB, one time)...")
+    print(notice)
     with urllib.request.urlopen(WIKI_URL, timeout=60) as r:  # nosec B310  fixed https://huggingface.co URL
         z = zipfile.ZipFile(io.BytesIO(r.read()))
-    with z.open("wikitext-2-raw/wiki.test.raw") as f, open(path, "wb") as out:
+    with z.open("wikitext-2-raw/" + name) as f, open(path + ".part", "wb") as out:
         out.write(f.read())
+    os.replace(path + ".part", path)
     return path
+
+
+def ensure_eval(dest_dir):
+    """The held-out corpus for probing, fetched once (1.3 MB)."""
+    return _wikitext_split(
+        dest_dir,
+        "wiki.test.raw",
+        "[quantprobe auto] fetching the WikiText-2 eval corpus (1.3 MB, one time)...",
+    )
+
+
+def ensure_calibration(dest_dir):
+    """The importance-matrix calibration corpus: WikiText-2 TRAIN, never the eval text.
+
+    Calibrating on the text you then score against inflates the score. `probe --imatrix auto`
+    (and so every `auto --custom` build) passed the EVAL file - WikiText-2 test - as the
+    calibration corpus, contradicting make_imatrix's own docstring and the protocol of every
+    pre-registration that used an imatrix (#12, #113). Same zip, its other split."""
+    return _wikitext_split(
+        dest_dir,
+        "wiki.train.raw",
+        "[quantprobe auto] fetching the WikiText-2 calibration corpus (train split, one time)...",
+    )
 
 
 def pick_source(files, t):

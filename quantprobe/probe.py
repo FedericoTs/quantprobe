@@ -383,10 +383,18 @@ def run(a):
         out = a.out or os.path.splitext(a.gguf)[0] + "-depthaware.gguf"
         imat = getattr(a, "imatrix", None)
         if imat == "auto":
+            # Calibrate on WikiText-2 TRAIN, never on a.eval: that is the text the probe scores
+            # against, and calibrating on it inflates every perplexity measured afterwards.
+            if a.dry_run:
+                calib = os.path.join(wd, "wiki.train.raw")
+            else:
+                from .auto import ensure_calibration
+
+                calib = ensure_calibration(wd)
             imat = make_imatrix(
                 a.llama_dir,
                 a.gguf,
-                a.eval,
+                calib,
                 chunks=getattr(a, "imatrix_chunks", 100),
                 ngl=a.ngl,
                 dry=a.dry_run,

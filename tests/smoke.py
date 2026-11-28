@@ -4571,6 +4571,111 @@ def t_report_writes_a_forwardable_markdown():
     return None
 
 
+def _tiny_gguf(path, n_layer=8):
+    """A minimal real GGUF (architecture + block_count + one tensor), so the probe/quantize
+    paths can be driven without a model on disk. gguf is already a runtime dependency."""
+    import numpy as np
+    from gguf import GGUFWriter
+
+    w = GGUFWriter(path, "llama")
+    w.add_block_count(n_layer)
+    w.add_tensor("token_embd.weight", np.zeros((4, 32), dtype=np.float32))
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    return path
+
+
+def _fake_llama_dir(root):
+    d = os.path.join(root, "llama")
+    os.makedirs(d, exist_ok=True)
+    for tool in ("llama-quantize", "llama-perplexity", "llama-imatrix"):
+        open(os.path.join(d, tool + (".exe" if os.name == "nt" else "")), "w").close()
+    return d
+
+
+def t_auto_imatrix_never_calibrates_on_the_eval_text():
+    """`probe --apply --imatrix auto` - the path every `auto --custom` build takes - passed the
+    EVAL file (WikiText-2 test) to llama-imatrix as its calibration corpus, contradicting
+    make_imatrix's own docstring and the protocol of every pre-registration that used an
+    imatrix. Calibrating on the text you then score against inflates the score. Found by the
+    tech-debt audit. A dry run stops before --apply (no curve, no band), so the real path is
+    driven with llama.cpp stubbed at probe's own seams and the corpus handed over is checked."""
+    import io
+    import tempfile
+    import types
+    from contextlib import redirect_stdout
+
+    from quantprobe import auto as A
+    from quantprobe import probe as P
+
+    tmp = tempfile.mkdtemp(prefix="qp_imat_")
+    g = _tiny_gguf(os.path.join(tmp, "tiny.gguf"))
+    evalf = os.path.join(tmp, "wiki.test.raw")
+    open(evalf, "w").write("held-out text")
+    seen = {}
+    ppls = iter([10.0, 10.2, 10.1, 10.9, 10.3])  # the reference, then four bands
+
+    def fake_imatrix(llama_dir, src, eval_file, **kw):
+        seen["calib"] = eval_file
+        return None
+
+    saved = (P.sh, P.ppl, P.make_imatrix, P.build_depthaware, A.ensure_calibration)
+    P.sh = lambda cmd, dry, capture=False: ""
+    P.ppl = lambda *args, **kw: next(ppls)
+    P.make_imatrix = fake_imatrix
+    P.build_depthaware = lambda *args, **kw: None
+    A.ensure_calibration = lambda d: os.path.join(d, "wiki.train.raw")
+    try:
+        with redirect_stdout(io.StringIO()):
+            P.run(types.SimpleNamespace(
+                gguf=g, bands=4, chunks=32, eval=evalf, ngl=99, workdir=tmp,
+                llama_dir=_fake_llama_dir(tmp), apply=True, out=os.path.join(tmp, "o.gguf"),
+                dry_run=False, imatrix="auto", imatrix_chunks=100, yes=True))
+    finally:
+        P.sh, P.ppl, P.make_imatrix, P.build_depthaware, A.ensure_calibration = saved
+    assert "calib" in seen, "the --apply path never asked for an importance matrix"
+    assert seen["calib"].endswith("wiki.train.raw"), f"imatrix calibrates on {seen['calib']}"
+    assert os.path.abspath(seen["calib"]) != os.path.abspath(evalf)
+    return None
+
+
+def t_wikitext_calibration_split_is_fetched_whole():
+    """ensure_calibration returns WikiText-2 TRAIN from the same zip as the eval split, and
+    writes through a temporary name: an interrupted download used to leave a truncated corpus
+    that every later run reused as if it were whole."""
+    import io
+    import tempfile
+    import urllib.request
+    import zipfile
+    from unittest import mock
+
+    from quantprobe import auto as A
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("wikitext-2-raw/wiki.test.raw", "TEST SPLIT")
+        z.writestr("wikitext-2-raw/wiki.train.raw", "TRAIN SPLIT")
+    payload = buf.getvalue()
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    tmp = tempfile.mkdtemp(prefix="qp_wiki_")
+    with mock.patch.object(urllib.request, "urlopen", lambda url, timeout=None: Resp(payload)), \
+         redirect_stdout(io.StringIO()):
+        train, test = A.ensure_calibration(tmp), A.ensure_eval(tmp)
+    assert open(train).read() == "TRAIN SPLIT" and open(test).read() == "TEST SPLIT"
+    assert os.path.basename(train) == "wiki.train.raw"
+    assert not [f for f in os.listdir(tmp) if f.endswith(".part")], os.listdir(tmp)
+    return None
+
+
 def t_vram_without_vram_bw_never_divides_by_zero():
     """`plan --vram 24` (sizing a card you do not own) borrows this box's detected GPU bandwidth
     and says so, or refuses clearly when no GPU is present. run, bench, dashboard, optimize,
