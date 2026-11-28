@@ -124,7 +124,10 @@ def layer3_e2e(gguf, llama_dir):
     # which is why the canonical list exists at all.
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "weights"))
     import runner as _runner
-    locks = [os.path.join("weights", "data", n) for n in _runner.LOCK_NAMES]
+    # Anchored to this file, not the working directory: relative paths made verify see no locks
+    # - and bench under contention - whenever it was started from anywhere but the repo root.
+    here = os.path.dirname(os.path.abspath(__file__))
+    locks = [os.path.join(here, "weights", "data", n) for n in _runner.LOCK_NAMES]
     held = [l for l in locks if os.path.isdir(l)]
     assert not held, (f"measurement lock present ({held[0]}) - another runner owns the box; "
                       f"re-run verify when it finishes. A bench under contention is not evidence.")
@@ -199,15 +202,21 @@ def layer5_audit():
     # points at a symbol that no longer exists. Together they close the loop: measured -> recorded
     # -> shipped, with a failure at any hop breaking the release rather than being noticed weeks
     # later by a user.
+    # Checks C (one fact stated in two places, unenforced) and D (cited evidence exists) are part
+    # of the audit too. This layer ran only A and B, so the release gate skipped half of what
+    # CONTRIBUTING and audit.py say it runs.
+    pcc = audit.audit_single_source_of_truth()
+    ncited, pd = audit.audit_evidence_is_reachable()
     import findings
     pc = findings.validate(findings.load())
-    problems = pa + pb + pc
+    problems = pa + pb + pcc + pd + pc
     assert not problems, ("what we know and what we ship have drifted apart:\n  "
                           + "\n  ".join(problems))
     reg = findings.load()
     total = sum(len(reg.get(s, [])) for s, _, _ in findings.SECTIONS)
     print(f"  {n} scored findings all declare where they landed; "
           f"{len(surface)} placements all evidenced or declared")
+    print(f"  no fact duplicated without enforcement; all {ncited} cited evidence paths present")
     print(f"  findings register: {total} entries, every pre-registration cited, every scope stated")
 
 

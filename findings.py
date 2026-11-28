@@ -117,7 +117,9 @@ def validate(reg):
     # output with no doc entry for a day, and V-23 was printed by spec.py the same day it was
     # registered. A validator catches that; remembering does not.
     known = {e["id"] for _, e in entries}
-    ID = re.compile(r"\b([LVCDUX]-\d{1,2})\b")
+    # E- included (E-10 is printed to users) and up to three digits (U-64 today, U-100 soon):
+    # an id this pattern cannot see is an id nobody checks against the register.
+    ID = re.compile(r"\b([LVCDUXE]-\d{1,3})\b")
     qdir = os.path.join(ROOT, "quantprobe")
     for fn in sorted(os.listdir(qdir)) if os.path.isdir(qdir) else []:
         if not fn.endswith(".py"):
