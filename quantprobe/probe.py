@@ -498,9 +498,11 @@ def build_depthaware(
             f"[quantprobe] done -> {out} ({os.path.getsize(out) / 1e9:.2f} GB). "
             f"Run it:  quantprobe run --gguf {out} --model <preset> --machine <preset>"
         )
-    else:
-        print(f"[quantprobe] quantize failed (exit {rc}).")
-    return out
+        return out
+    # A failed build used to print this line and then return as if it had succeeded: probe exited
+    # 0, and `auto --custom` went on to print "your personalized model" for a file that does not
+    # exist. Fail loudly instead, with llama-quantize's own exit code.
+    raise SystemExit(f"[quantprobe] quantize failed (exit {rc}); no GGUF was written to {out}.")
 
 
 def make_imatrix(llama_dir, src, eval_file, out=None, chunks=100, ngl=99, dry=False):

@@ -191,23 +191,21 @@ def _bench_anchor(model_path, ngl, metric_tokens, llama_dir=None):
     except SystemExit:
         return None, "llama-bench not found - anchor skipped (pass --llama-dir)"
     tag = f"tg{metric_tokens}"
+    cmd = [binp, "-m", model_path, "-ngl", str(ngl), "-n", str(metric_tokens), "-p", "0", "-r", "1"]
     with ClockSampler() as clk:
-        out = _run(
-            [
-                binp,
-                "-m",
-                model_path,
-                "-ngl",
-                str(ngl),
-                "-n",
-                str(metric_tokens),
-                "-p",
-                "0",
-                "-r",
-                "1",
-            ],
-            timeout=1800,
-        )
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", check=False, timeout=1800)
+        except Exception as e:
+            return None, f"llama-bench could not run ({type(e).__name__}) - anchor skipped"
+    # A run that did not complete is not a measurement. llama-bench prints its row as each test
+    # finishes, so a crash afterwards can leave a parseable number behind - and an anchor is
+    # stored in calibration.json and rescales EVERY later prediction on this box. bench() closed
+    # the same hole for its own output (PR #18); the anchor was reading through _run, which
+    # discards the exit code.
+    if p.returncode != 0:
+        tail = " | ".join(ln.strip() for ln in (p.stdout + p.stderr).strip().splitlines()[-3:])
+        return None, f"llama-bench failed (exit {p.returncode}) - anchor not recorded: {tail[:200]}"
+    out = p.stdout
     for line in out.splitlines():
         if tag in line and "|" in line:
             try:

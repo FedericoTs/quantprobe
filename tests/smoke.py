@@ -4641,6 +4641,47 @@ def t_auto_imatrix_never_calibrates_on_the_eval_text():
     return None
 
 
+def t_failed_llama_runs_are_never_recorded_or_reported_as_success():
+    """Two exit codes nobody read. (1) calibrate's decode anchor ran llama-bench through a
+    helper that discards the exit code, so a run that printed its row and then crashed was
+    stored in calibration.json - where it rescales every later prediction on the box. (2) a
+    failed llama-quantize build printed "quantize failed" and returned as if it had worked:
+    probe exited 0 and `auto --custom` announced a model file that did not exist. Found by the
+    tech-debt audit; both now refuse."""
+    import subprocess as sp
+    import tempfile
+    from contextlib import nullcontext
+
+    from quantprobe import calibrate as C
+    from quantprobe import probe as P
+    from quantprobe import runtime as R
+
+    tmp = tempfile.mkdtemp(prefix="qp_build_")
+    src = _tiny_gguf(os.path.join(tmp, "src.gguf"))
+    row = "| qwen 0.6B Q8_0 | 0.6 GiB | 0.6 B | CUDA | 99 | tg32 | 25.00 ± 0.10 |\n"
+    saved = (R.find_llama, C.subprocess.run, C.ClockSampler)
+    R.find_llama = lambda d, tool: "llama-bench"
+    C.subprocess.run = lambda cmd, **kw: sp.CompletedProcess(cmd, 3, stdout=row, stderr="crash")
+    C.ClockSampler = lambda *a, **k: nullcontext(type("Clk", (), {"sustained": lambda self: None})())
+    try:
+        anchor, err = C._bench_anchor(src, 99, 32)
+    finally:
+        R.find_llama, C.subprocess.run, C.ClockSampler = saved
+    assert anchor is None and "exit 3" in (err or ""), f"a crashed run was recorded: {anchor}"
+
+    real_call = P.subprocess.call
+    P.subprocess.call = lambda cmd: 1
+    try:
+        with redirect_stdout(io.StringIO()):
+            P.build_depthaware(_fake_llama_dir(tmp), src, os.path.join(tmp, "out.gguf"), 4, 7, 8)
+        raise AssertionError("a failed llama-quantize build returned as if it had succeeded")
+    except SystemExit as e:
+        assert "quantize failed (exit 1)" in str(e), e
+    finally:
+        P.subprocess.call = real_call
+    return None
+
+
 def t_gpu_table_never_matches_inside_a_longer_number():
     """gpu_lookup matched table fragments as plain substrings, so "a100" (1935 GB/s) matched an
     "RTX A1000" (~192 GB/s) and priced that card 10x too fast. A fragment may no longer have a
