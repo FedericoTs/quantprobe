@@ -4571,6 +4571,31 @@ def t_report_writes_a_forwardable_markdown():
     return None
 
 
+def t_report_survives_a_calibrated_machine():
+    """`report --gguf FILE` with no hardware flags - the documented use - crashed with an
+    AttributeError on every machine that had run `calibrate`: report.py called
+    calibrate.calibration_gap_warning, a function that lives in plan.py. CI machines are never
+    calibrated, so no test took the branch. Driven here with a stub calibration, deliberately
+    partial so the gap warning has a line to print."""
+    import types
+
+    from quantprobe import calibrate as cal_mod
+    from quantprobe import report as rep
+
+    px = {"hw": {"vc": 6, "vb": 192, "rc": 16, "rb": 24.4, "db": 0.47, "cal_active": True,
+                 "gpu_ratio": None, "cpu_ratio": None},
+          "inputs": {"machine_hint": "auto-detected"}}
+    old = cal_mod.load
+    cal_mod.load = lambda: ({"date": "2026-07-31", "cal_id": "abc123", "ram_bw_measured": 24.4}, 3.0)
+    try:
+        text = "\n".join(rep._machine_lines(types.SimpleNamespace(machine=None), px))
+    finally:
+        cal_mod.load = old
+    assert "applied, measured 2026-07-31" in text, text
+    assert "MIXED calibration state" in text and "disk" in text, text
+    return None
+
+
 def t_report_template_guards_and_bench_refusal():
     """The design-contract guards (DESIGN_REPORT_CMD.md section 8, smoke items 2 and 3) the
     first build shipped WITHOUT - and the gap bit the same day: report.py went out with an

@@ -427,7 +427,7 @@ def _machine_lines(args, px):
             f"state {cal.get('cal_id', '?')}{stale}",
             "[measured]",
         )
-        for w in calmod.calibration_gap_warning(cal):
+        for w in planmod.calibration_gap_warning(cal):
             L += _kv("", _plain(w.replace("[quantprobe] ", "")))
     else:
         L += _kv(
