@@ -4641,6 +4641,18 @@ def t_auto_imatrix_never_calibrates_on_the_eval_text():
     return None
 
 
+def t_gpu_table_never_matches_inside_a_longer_number():
+    """gpu_lookup matched table fragments as plain substrings, so "a100" (1935 GB/s) matched an
+    "RTX A1000" (~192 GB/s) and priced that card 10x too fast. A fragment may no longer have a
+    digit glued to either side; every card the table knows keeps its entry. Found by the audit."""
+    from quantprobe.detect import gpu_lookup
+
+    assert gpu_lookup("NVIDIA RTX A1000 Laptop GPU")[0] != 1935, "A1000 priced as an A100"
+    assert gpu_lookup("NVIDIA A100-SXM4-80GB")[0] == 1935 and gpu_lookup("NVIDIA A100 80GB PCIe")[0] == 1935
+    assert gpu_lookup("NVIDIA GeForce RTX 3060 Ti")[0] == 448 and gpu_lookup("NVIDIA GeForce RTX 5070")[0] == 672
+    return None
+
+
 def t_server_cpus_are_recognised_by_their_real_name():
     """ram_channels recognises HEDT/server CPUs by brand name, but detect() handed it
     platform.processor() - "Intel64 Family 6 Model 158 Stepping 9, GenuineIntel" on Windows,

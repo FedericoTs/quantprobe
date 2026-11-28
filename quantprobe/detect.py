@@ -242,10 +242,23 @@ def gpus():
     return gs
 
 
+def _fragment_in(frag, name):
+    """True when `frag` occurs in `name` without another digit glued to either side. A plain
+    substring test let "a100" (1935 GB/s) match "rtx a1000" (~192 GB/s), pricing that card
+    10x too fast; the table's own order still settles suffixes ("5070 ti" before "5070")."""
+    i = name.find(frag)
+    while i >= 0:
+        end = i + len(frag)
+        if (i == 0 or not name[i - 1].isdigit()) and (end == len(name) or not name[end].isdigit()):
+            return True
+        i = name.find(frag, i + 1)
+    return False
+
+
 def gpu_lookup(name):
     n = name.lower()
     for frag, bw, geta, gl in GPU_TABLE:
-        if frag in n:
+        if _fragment_in(frag, n):
             return bw, geta, gl, "[table]"
     return 300, 0.45, 0.27, "[default: unknown GPU, pass --vram-bw]"
 
