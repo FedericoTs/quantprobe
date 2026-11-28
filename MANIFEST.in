@@ -1,0 +1,5 @@
+# The quantprobe source distribution: the package, its metadata, and its own tests.
+include LICENSE README.md CHANGELOG.md
+# setuptools adds tests/test*.py by default. These four test `evocompress`, the repository's
+# legacy compression spike, which this distribution does not contain - they could only fail.
+exclude tests/test_engine.py tests/test_evaluator.py tests/test_pipeline.py tests/test_transforms.py
