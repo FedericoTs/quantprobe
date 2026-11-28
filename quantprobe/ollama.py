@@ -212,24 +212,21 @@ def bench_blob(blob, ngl, ctx, bench_bin, n=64, reps=3, timeout=900):
         return None
 
 
-def find_llamabench():
-    for name in ("llama-bench", "llama-bench.exe"):
-        w = shutil.which(name)
-        if w:
-            return w
-    env = os.environ.get("QP_LLAMACPP")
-    if env and os.path.isfile(os.path.join(env, "llama-bench.exe")):
-        return os.path.join(env, "llama-bench.exe")
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for _ in range(8):
-        c = os.path.join(here, "tools", "llamacpp-b10098", "llama-bench.exe")
-        if os.path.isfile(c):
-            return c
-        nh = os.path.dirname(here)
-        if nh == here:
-            break
-        here = nh
-    return None
+def find_llamabench(llama_dir=None):
+    """llama-bench for --measure, or None: --llama-dir, then QUANTPROBE_LLAMA_DIR (QP_LLAMACPP
+    is still read as an older spelling), then PATH - the order every other command uses.
+
+    It used to end by walking up to eight folders from the install directory looking for this
+    project's own development build of llama.cpp, by its folder name. On a pip install
+    that walk reaches the drive root, where any Windows user can create folders, so a planted
+    executable there would have run for whoever used `audit-ollama --measure`. It also ignored
+    --llama-dir and QUANTPROBE_LLAMA_DIR, and found QP_LLAMACPP's binary only on Windows."""
+    from .runtime import exe
+
+    for cand in (llama_dir, os.environ.get("QUANTPROBE_LLAMA_DIR"), os.environ.get("QP_LLAMACPP")):
+        if cand and os.path.isfile(os.path.join(cand, exe("llama-bench"))):
+            return os.path.join(cand, exe("llama-bench"))
+    return shutil.which("llama-bench") or shutil.which("llama-bench.exe")
 
 
 def measure(name, prompt="Count from 1 to 40, one number per line.", timeout=300):
@@ -432,7 +429,7 @@ def run(a):
             # The comparison that means something: BOTH placements timed by the same tool, on
             # the SAME blob, at the SAME depth. Prediction-vs-ollama would compare different
             # placements and read as a speed claim while being a category error.
-            bb = find_llamabench()
+            bb = find_llamabench(getattr(a, "llama_dir", None))
             if bb and gpu_pct is not None and gpu_pct < 100:
                 nl = s["n_layer"] or 32
                 theirs_ngl = max(0, round(nl * gpu_pct / 100))

@@ -4641,6 +4641,38 @@ def t_auto_imatrix_never_calibrates_on_the_eval_text():
     return None
 
 
+def t_audit_ollama_finds_llama_bench_only_where_told():
+    """find_llamabench ended by walking up to eight folders from the install directory, looking
+    for this project's development build (tools/llamacpp-b10098/llama-bench.exe). On a pip
+    install that walk reaches the drive root, where any Windows user can create folders, so a
+    planted binary there would have run for whoever used `audit-ollama --measure`. It also
+    ignored --llama-dir and QUANTPROBE_LLAMA_DIR. Found by the tech-debt audit."""
+    import glob
+    import tempfile
+    from unittest import mock
+
+    from quantprobe import ollama as O
+    from quantprobe.runtime import exe
+
+    d = tempfile.mkdtemp(prefix="qp_lb_")
+    b = os.path.join(d, exe("llama-bench"))
+    open(b, "w").close()
+    clean = {k: v for k, v in os.environ.items() if k not in ("QUANTPROBE_LLAMA_DIR", "QP_LLAMACPP")}
+    with mock.patch.dict(os.environ, clean, clear=True), mock.patch("shutil.which", lambda n: None):
+        assert O.find_llamabench(d) == b, "--llama-dir is not honoured"
+        assert O.find_llamabench(None) is None, "searched somewhere it was never told to look"
+        os.environ["QUANTPROBE_LLAMA_DIR"] = d
+        assert O.find_llamabench(None) == b, "QUANTPROBE_LLAMA_DIR is not honoured"
+        del os.environ["QUANTPROBE_LLAMA_DIR"]
+        os.environ["QP_LLAMACPP"] = d
+        assert O.find_llamabench(None) == b, "the older QP_LLAMACPP spelling stopped working"
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for f in glob.glob(os.path.join(here, "quantprobe", "*.py")):
+        assert "llamacpp-b10098" not in open(f, encoding="utf-8").read(), \
+            f"{os.path.basename(f)} ships a path to this project's own development build"
+    return None
+
+
 def t_wikitext_calibration_split_is_fetched_whole():
     """ensure_calibration returns WikiText-2 TRAIN from the same zip as the eval split, and
     writes through a temporary name: an interrupted download used to leave a truncated corpus
