@@ -4571,6 +4571,28 @@ def t_report_writes_a_forwardable_markdown():
     return None
 
 
+def t_vram_without_vram_bw_never_divides_by_zero():
+    """`plan --vram 24` (sizing a card you do not own) borrows this box's detected GPU bandwidth
+    and says so, or refuses clearly when no GPU is present. run, bench, dashboard, optimize,
+    target and auto each carried their OWN copy of the hardware resolution without that guard,
+    and the identical input crashed them with ZeroDivisionError inside evaluate(). Found by the
+    tech-debt audit. One shared guard now: plan.vram_bw_or_borrow."""
+    from quantprobe import plan as P
+
+    assert P.vram_bw_or_borrow(0, 0) == 0 and P.vram_bw_or_borrow(None, None) is None
+    assert P.vram_bw_or_borrow(24, 900) == 900 and P.vram_bw_or_borrow(0, None) is None
+    ok = ("given without --vram-bw: using", "was given without --vram-bw, and no GPU was detected")
+    for args in (["plan", "--model", "qwen3-30b", "--vram", "24"],
+                 ["run", "--gguf", "x.gguf", "--model", "qwen3-30b", "--vram", "24", "--dry"],
+                 ["bench", "--gguf", "x.gguf", "--model", "qwen3-30b", "--vram", "24", "--dry"],
+                 ["optimize", "--model", "qwen3-30b", "--vram", "24"],
+                 ["target", "--tps", "10", "--vram", "24"]):
+        rc, out = cli(*args)
+        assert "Traceback" not in out and "ZeroDivisionError" not in out, f"{args[0]}: {out[-400:]}"
+        assert any(s in out for s in ok), f"{args[0]} neither borrowed nor refused: {out[-300:]}"
+    return None
+
+
 def t_report_survives_a_calibrated_machine():
     """`report --gguf FILE` with no hardware flags - the documented use - crashed with an
     AttributeError on every machine that had run `calibrate`: report.py called

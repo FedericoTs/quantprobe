@@ -2444,31 +2444,44 @@ def resolve_hw(args, announce=True):
     rc = rc or 16
     rb = rb or 40
     db = agg_bw(db, 0.75) or 0.5
-    # A card with capacity but no bandwidth is not a machine - it is a missing flag. Passing
-    # ANY hw flag skips auto-detect (you are describing a different box), and RAM/disk carry
-    # fallbacks while VRAM fell through to 0 - so `plan --vram 24` (sizing a card you do not
-    # own yet) divided by zero three frames down. Borrow THIS box's detected GPU bandwidth and
-    # SAY so - a stated borrowed number beats both a crash and a silent invention.
-    if vc > 0 and vb <= 0:
-        from . import detect as detmod
-
-        try:
-            auto, _ = detmod.detect()
-        except Exception:
-            auto = {}
-        vb = agg_bw(auto.get("vram_bw"), 0.85) or 0
-        if vb <= 0:
-            raise SystemExit(
-                f"--vram {vc:g} was given without --vram-bw, and no GPU was detected here to "
-                f"borrow a bandwidth from.\nPass --vram-bw GB/s (the card's spec figure is "
-                f"fine) so the VRAM tier has a rate."
-            )
-        if announce:
-            print(
-                f"[quantprobe] --vram {vc:g} given without --vram-bw: using {vb:g} GB/s "
-                f"detected on THIS box. Pass --vram-bw to model a different card."
-            )
+    vb = vram_bw_or_borrow(vc, vb, announce)
     return vc, vb, rc, rb, db, geta, gl, hw
+
+
+def vram_bw_or_borrow(vc, vb, announce=True):
+    """The VRAM bandwidth to price, when a capacity was given without one.
+
+    A card with capacity but no bandwidth is not a machine - it is a missing flag. Passing ANY
+    hw flag skips auto-detect (you are describing a different box), and RAM/disk carry
+    fallbacks while VRAM fell through to 0 - so `plan --vram 24` (sizing a card you do not own
+    yet) divided by zero three frames down. Borrow THIS box's detected GPU bandwidth and SAY
+    so - a stated borrowed number beats both a crash and a silent invention.
+
+    ONE function for every command that resolves hardware: run, bench, dashboard, optimize,
+    target and auto each carried a copy of the resolution WITHOUT this guard, and crashed with
+    ZeroDivisionError on the same input `plan` handled. Returns `vb` itself, unchanged, unless
+    the guard fires."""
+    if not ((vc or 0) > 0 and (vb or 0) <= 0):
+        return vb
+    from . import detect as detmod
+
+    try:
+        auto, _ = detmod.detect()
+    except Exception:
+        auto = {}
+    vb = agg_bw(auto.get("vram_bw"), 0.85) or 0
+    if vb <= 0:
+        raise SystemExit(
+            f"--vram {vc:g} was given without --vram-bw, and no GPU was detected here to "
+            f"borrow a bandwidth from.\nPass --vram-bw GB/s (the card's spec figure is "
+            f"fine) so the VRAM tier has a rate."
+        )
+    if announce:
+        print(
+            f"[quantprobe] --vram {vc:g} given without --vram-bw: using {vb:g} GB/s "
+            f"detected on THIS box. Pass --vram-bw to model a different card."
+        )
+    return vb
 
 
 def build_rows(args):

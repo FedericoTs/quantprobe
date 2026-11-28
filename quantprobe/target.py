@@ -54,6 +54,7 @@ def hw_of(a):
     )
     vc = planmod.agg_cap(a.vram) if a.vram is not None else hw.get("vc", 0)
     vb = planmod.agg_bw(a.vram_bw, 0.85) if a.vram_bw is not None else hw.get("vb", 0)
+    vb = planmod.vram_bw_or_borrow(vc, vb)
     rc = a.ram if a.ram is not None else hw.get("rc", 16)
     rb = a.ram_bw if a.ram_bw is not None else hw.get("rb", 40)
     db = planmod.agg_bw(a.disk_bw, 0.75) if a.disk_bw is not None else hw.get("db", 0.5)
