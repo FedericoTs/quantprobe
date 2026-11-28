@@ -221,12 +221,9 @@ def find_llamabench(llama_dir=None):
     that walk reaches the drive root, where any Windows user can create folders, so a planted
     executable there would have run for whoever used `audit-ollama --measure`. It also ignored
     --llama-dir and QUANTPROBE_LLAMA_DIR, and found QP_LLAMACPP's binary only on Windows."""
-    from .runtime import exe
+    from . import llamacpp
 
-    for cand in (llama_dir, os.environ.get("QUANTPROBE_LLAMA_DIR"), os.environ.get("QP_LLAMACPP")):
-        if cand and os.path.isfile(os.path.join(cand, exe("llama-bench"))):
-            return os.path.join(cand, exe("llama-bench"))
-    return shutil.which("llama-bench") or shutil.which("llama-bench.exe")
+    return llamacpp.locate("llama-bench", llama_dir, extra_dirs=(os.environ.get("QP_LLAMACPP"),))
 
 
 def measure(name, prompt="Count from 1 to 40, one number per line.", timeout=300):

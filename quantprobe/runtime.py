@@ -11,24 +11,20 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import sys
 
+from . import llamacpp
 from . import plan as planmod
 
-
-def exe(name):
-    return name + (".exe" if os.name == "nt" else "")
+exe = llamacpp.exe
 
 
 def find_llama(explicit, tool):
-    for cand in ([explicit] if explicit else []) + [os.environ.get("QUANTPROBE_LLAMA_DIR")]:
-        if cand and os.path.isfile(os.path.join(cand, exe(tool))):
-            return os.path.join(cand, exe(tool))
-    w = shutil.which(tool) or shutil.which(exe(tool))
-    if w:
-        return w
+    """Path of llama.cpp's `tool`, or a clean exit saying where it was looked for."""
+    p = llamacpp.locate(tool, explicit)
+    if p:
+        return p
     raise SystemExit(
         f"{tool} not found: pass --llama-dir, set QUANTPROBE_LLAMA_DIR, or add to PATH"
     )

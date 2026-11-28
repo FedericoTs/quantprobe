@@ -7,24 +7,21 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
+
+from . import llamacpp
+
+exe = llamacpp.exe
 
 
 def find_llama(explicit):
-    for cand in ([explicit] if explicit else []) + [os.environ.get("QUANTPROBE_LLAMA_DIR")]:
-        if cand and os.path.isfile(os.path.join(cand, exe("llama-quantize"))):
-            return cand
-    w = shutil.which("llama-quantize") or shutil.which("llama-quantize.exe")
-    if w:
-        return os.path.dirname(w)
+    """The llama.cpp DIRECTORY (probe builds every tool path from it), found by llama-quantize."""
+    d = llamacpp.locate_dir("llama-quantize", explicit)
+    if d is not None:
+        return d
     raise SystemExit(
         "llama.cpp binaries not found: pass --llama-dir, set QUANTPROBE_LLAMA_DIR, or add to PATH"
     )
-
-
-def exe(name):
-    return name + (".exe" if os.name == "nt" else "")
 
 
 # Throughput constants MEASURED on the reference box (i5-7600K, 8 threads, 16 GB DDR4-3000,
