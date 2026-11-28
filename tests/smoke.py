@@ -54,9 +54,29 @@ def check(name, fn):
             print(f"  SKIP  {name}: {r[5:].strip()}")
         else:
             print(f"  ok    {name}")
-    except Exception as e:
+    except KeyboardInterrupt:
+        raise
+    except BaseException as e:
+        # BaseException, not Exception: a SystemExit raised by the code under test (plan.run,
+        # a research script's main) used to end the WHOLE run at that test, silently skipping
+        # every test after it. It is a failure of this test, nothing more.
         FAIL.append((name, e))
-        print(f"  FAIL  {name}: {e}")
+        print(f"  FAIL  {name}: {str(e) or type(e).__name__}{_failure_site(e)}")
+
+
+def _failure_site(e):
+    """' [at smoke.py:123: <source line>]' for the innermost frame in this file. A bare
+    `assert x` carries no message, and 150-odd assertions here are bare - they failed as a blank
+    `FAIL t_name:` with nothing to say where."""
+    import traceback
+
+    frames = traceback.extract_tb(e.__traceback__)
+    mine = [f for f in frames
+            if os.path.abspath(f.filename) == os.path.abspath(__file__) and f.name != "check"]
+    f = (mine or frames or [None])[-1]
+    if f is None:
+        return ""
+    return f" [at {os.path.basename(f.filename)}:{f.lineno}: {(f.line or '').strip()[:140]}]"
 
 
 def cli(*args):
@@ -266,7 +286,7 @@ def t_autospec_from_gguf():
     import os
     g = "D:/evo-compress-data/gguf/Qwen3-30B-A3B-Q2_K.gguf"
     if not os.path.isfile(g):
-        return  # CI has no model files; runs on the reference box
+        return f"SKIP: {g} absent (CI has no model files; runs on the reference box)"
     from quantprobe.spec import from_gguf
     s = from_gguf(g)
     assert 29 < s["t"] < 32 and 3.0 < s["a"] < 3.8 and s["moe"], f"autospec params off: {s}"
@@ -382,7 +402,7 @@ def t_vram_regime_error_does_not_grow():
     assert not worse, ("the all-in-VRAM regime got WORSE - this is a ratchet, errors may only "
                        "shrink:\n  " + "\n  ".join(worse))
     if checked == 0:
-        print("      (VRAM_GAPS: no GGUFs found, set QUANTPROBE_GGUF_DIR)", end="")
+        return "SKIP: VRAM_GAPS: no GGUFs found, set QUANTPROBE_GGUF_DIR"
 
 
 def t_workload_frontier_is_pareto():
@@ -471,7 +491,7 @@ def t_iq_quants_warned_on_cpu_tiers():
     iq = os.path.join(GGUF_DIR, "DeepSeek-Coder-V2-Lite-Base-IQ2_XS.gguf")
     kq = os.path.join(GGUF_DIR, "Qwen3-30B-A3B-Q2_K.gguf")
     if not (os.path.isfile(iq) and os.path.isfile(kq)):
-        return  # gguf fixtures absent on this machine; the code path is still covered by review
+        return "SKIP: IQ/K-quant GGUF fixtures absent on this machine"
     _, out_iq = cli("plan", "--gguf", iq, "--machine", "2016-xmp")
     assert "I-quant" in out_iq and "2.7x slower" in out_iq,         "IQ MoE on a host placement lost its measured warning"
     _, out_kq = cli("plan", "--gguf", kq, "--machine", "2016-xmp")
@@ -927,8 +947,8 @@ def t_effective_n_layer_is_the_only_resolver():
 def t_auto_reaches_the_split_placement_for_presets():
     """auto is the flagship path; it must not lose the placement plan finds for the same model."""
     rc, out = cli("auto", "qwen3-30b", "--dry", "--machine", "2016-xmp")
-    if "could not list" in out:
-        return                                   # offline
+    if hf_unreachable(out):
+        return "SKIP: Hugging Face listing unavailable (offline or rate-limited)"
     assert "split experts" in out, (
         "auto lost the MoE split placement for a preset - it sets a.model=None and so discarded "
         "the preset's layer count:\n" + out[:400])
@@ -991,8 +1011,8 @@ def t_auto_and_plan_recommend_the_same_placement():
     """
     import re
     rc, out = cli("auto", "qwen3-30b", "--dry", "--machine", "2016-xmp")
-    if rc != 0 or "could not list" in out:
-        return                                    # offline; the frontier still printed above
+    if hf_unreachable(out):
+        return "SKIP: Hugging Face listing unavailable (offline or rate-limited)"
     m = re.search(r"\*\s+[0-9.]+ tok/s\s+quality x[0-9.]+\s+\S+\s+([0-9.]+)-bit[^+]*\+\s*([^\n+]+)", out)
     assert m, f"auto printed no winning row to compare:\n{out[:500]}"
     bits, auto_place = m.group(1), m.group(2).strip()
@@ -1042,8 +1062,7 @@ def t_simulator_law_matches_the_cli():
     import shutil, json, re, tempfile
     node = shutil.which("node")
     if not node:
-        print("      (simulator parity: node not installed, SKIPPED)", end="")
-        return
+        return "SKIP: simulator parity needs node, which is not installed"
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     page = os.path.join(here, "docs", "index.html")
     if not os.path.isfile(page):
@@ -1228,8 +1247,8 @@ def t_gpu_table_lookup():
 def t_auto_dry_picks_a_file():
     # auto --dry: optimizer -> HF file-list match -> prediction, NO download. Tolerant of offline CI.
     rc, out = cli("auto", "qwen3-30b", "--tps", "10", "--machine", "2016-xmp", "--dry")
-    if "could not list" in out:
-        return                                   # no network in this environment
+    if hf_unreachable(out):
+        return "SKIP: Hugging Face listing unavailable (offline or rate-limited)"
     assert ".gguf" in out and "predicted on this machine" in out and "nothing downloaded" in out, out[-300:]
 
 def t_auto_unknown_target_graceful():
@@ -1260,8 +1279,8 @@ def t_auto_gated_repo_sends_token_and_hints():
 
 def t_auto_custom_dry():
     rc, out = cli("auto", "qwen3-30b", "--machine", "2016-xmp", "--custom", "--dry")
-    if "could not list" in out:
-        return
+    if hf_unreachable(out):
+        return "SKIP: Hugging Face listing unavailable (offline or rate-limited)"
     assert "source:" in out and "fragile band" in out and "nothing downloaded" in out, out[-300:]
 
 def t_auto_custom_forwards_the_confirmation_it_was_given():
@@ -3068,7 +3087,7 @@ def t_business_checks_reject_the_answer_that_sounds_right():
     """
     bt = _business_tasks_mod()
     if bt is None:
-        return "weights/business_tasks.py absent"
+        return "SKIP: weights/business_tasks.py absent"
     # a plausible-sounding answer that invents a number the source never contained
     name, fn = bt.nonums(4.2, 12, 8)
     assert not fn("Revenue reached 9.9M this quarter"), "nonums accepted an invented number"
@@ -3098,7 +3117,7 @@ def t_business_hallucination_check_does_not_invent_the_hallucination():
     """
     bt = _business_tasks_mod()
     if bt is None:
-        return "weights/business_tasks.py absent"
+        return "SKIP: weights/business_tasks.py absent"
     # a quarter label is not a number
     assert bt._nums_in("Q3 revenue rose, up YoY but below plan.") == set(), \
         f"quarter label read as a number: {bt._nums_in('Q3 revenue rose')}"
@@ -3132,7 +3151,7 @@ def t_business_reasoning_never_reaches_the_scorer():
     """
     bt = _business_tasks_mod()
     if bt is None:
-        return "weights/business_tasks.py absent"
+        return "SKIP: weights/business_tasks.py absent"
     blob = "<think>Let me compute. 49*37*12*0.82 = 17839.92 so that is the answer.</think>19999"
     answer, think = bt.strip_reasoning(blob)
     assert answer == "19999", f"reasoning leaked into the answer: {answer!r}"
@@ -3158,7 +3177,7 @@ def t_business_a_truncated_answer_is_not_a_wrong_answer():
     """
     bt = _business_tasks_mod()
     if bt is None:
-        return "weights/business_tasks.py absent"
+        return "SKIP: weights/business_tasks.py absent"
     import io, json, contextlib, tempfile as tf
     rows = [{"cluster": "arithmetic", "id": "a1", "kind": "auto", "prompt": "", "output": "",
              "seconds": 59.0, "think_words": 393, "gen_tokens": 1024,
@@ -3681,7 +3700,7 @@ def t_business_no_verdict_from_an_empty_staked_set():
     dead server) must be excluded, not scored as a wrong answer."""
     bt = _business_tasks_mod()
     if bt is None:
-        return "weights/business_tasks.py absent"
+        return "SKIP: weights/business_tasks.py absent"
     import io, json, contextlib, tempfile as tf
     rows = [{"cluster": "tier4", "id": "t4a1", "kind": "auto", "prompt": "", "output": "",
              "seconds": 900.0, "think_words": 0, "gen_tokens": 0, "finish_reason": "",
@@ -3720,7 +3739,7 @@ def t_business_never_scores_a_run_that_did_not_happen():
     """
     bt = _business_tasks_mod()
     if bt is None:
-        return "weights/business_tasks.py absent"
+        return "SKIP: weights/business_tasks.py absent"
     called = []
     real_run, real_score = bt.run, bt.score
     try:
@@ -3821,8 +3840,7 @@ def t_decon_screen_mutation_directions_pinned():
             import decon
             from evalplus.data import get_mbpp_plus
         except Exception as e:
-            print(f"      (decon screen: evalplus data unavailable, SKIPPED: {e})", end="")
-            return
+            return f"SKIP: decon screen: evalplus data unavailable ({e})"
         hashes, grams, meta = decon.load_protected()
         assert meta["n_grams"] > 10000, "protected gram set implausibly small"
         t = next(iter(get_mbpp_plus().values()))
@@ -3868,7 +3886,7 @@ def t_media_svgs_have_png_twins():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     media = os.path.join(root, "media")
     if not os.path.isdir(media):
-        return
+        return "SKIP: media/ absent (not shipped in this checkout)"
     orphans = [f for f in os.listdir(media) if f.endswith(".svg")
                and not os.path.isfile(os.path.join(media, f[:-4] + ".png"))]
     assert not orphans, f"media SVGs missing PNG twins (run their generator or brand.render_png): {orphans}"
@@ -5729,10 +5747,18 @@ def t_fetch_publication_regression():
 
 
 if __name__ == "__main__":
-    print("quantprobe smoke suite")
+    # `python tests/smoke.py` runs everything, as CI does. Any arguments select the tests whose
+    # names contain one of them: `python tests/smoke.py vram report` - there was no way to run a
+    # single test of 211 without editing this file.
+    picks = sys.argv[1:]
+    print("quantprobe smoke suite" + (f" - tests matching {picks}" if picks else ""))
+    ran = 0
     for n, f in list(globals().items()):
-        if n.startswith("t_"):
+        if n.startswith("t_") and (not picks or any(p in n for p in picks)):
             check(n, f)
+            ran += 1
+    if picks and not ran:
+        sys.exit(f"no test name contains any of {picks}")
     if SKIP:
         print(f"\n{len(SKIP)} SKIPPED (a skip is not a pass):")
         for n, why in SKIP:
