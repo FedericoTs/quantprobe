@@ -45,7 +45,11 @@ def resolve(a):
     specmod.apply(a, quiet=True)
     if getattr(a, "bits", None) is None:
         a.bits = 2.5
-    m = dict(planmod.MODELS[a.model]) if getattr(a, "model", None) in planmod.MODELS else {}
+    # Same lookup as plan.build_rows: a preset, else an atlas recipe key. optimize skipped the
+    # recipe step, so `optimize --model qwen3.8-27b` (which plan resolves to the measured
+    # Qwen3.8-27B) silently optimized a generic 13B "custom model".
+    mdl = getattr(a, "model", None)
+    m = dict(planmod.MODELS[mdl]) if mdl in planmod.MODELS else (planmod.recipe_model(mdl) or {} if mdl else {})
     t = a.total or m.get("t") or 13.0
     ac = a.active or m.get("a") or t
     ne = a.always_active or m.get("ne") or (ac if ac >= t * 0.9 else ac * 0.35)
@@ -110,6 +114,15 @@ def run(a):
     allow_prune = getattr(a, "allow_prune", False)
     kvq_ok = geta >= 0.5  # measured gate: Pascal-class collapses (-83% @16k)
     rows = []
+    q_best = min(planmod.qual_of(moe, bits) for bits in BITS_LADDER)
+    if q_best > maxq:
+        # Every rung of the ladder costs more quality than the ceiling allows, so nothing can be
+        # ranked; this used to fall through to `ranked[0]` and crash with IndexError.
+        raise SystemExit(
+            f"--max-quality {maxq:g} excludes every configuration: the best this model reaches "
+            f"is x{q_best:.2f} (at {max(BITS_LADDER):g} bits). Raise --max-quality to at least "
+            f"{q_best:.2f}, or drop it."
+        )
     for hw_name, euro, delta in HW_DELTAS:
         rc2 = rc + delta.get("rc", 0)
         db2 = max(db, delta.get("db_min", db))

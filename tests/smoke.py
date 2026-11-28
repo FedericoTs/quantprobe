@@ -4641,6 +4641,18 @@ def t_auto_imatrix_never_calibrates_on_the_eval_text():
     return None
 
 
+def t_optimize_resolves_atlas_keys_and_refuses_an_impossible_ceiling():
+    """Two optimize defects, found by the tech-debt audit: `--max-quality 1.01` filtered out
+    every rung and crashed with IndexError (auto goes through the same code), and an atlas key
+    (`--model qwen3.8-27b`, which plan resolves to the measured Qwen3.8-27B) was silently
+    optimized as a generic 13B "custom model" because optimize skipped plan's recipe lookup."""
+    rc, out = cli("optimize", "--model", "qwen3-30b", "--machine", "2016-xmp", "--max-quality", "1.01")
+    assert rc != 0 and "Traceback" not in out and "excludes every configuration" in out, out[-400:]
+    rc, out = cli("optimize", "--model", "qwen3.8-27b", "--machine", "2016-xmp")
+    assert rc == 0 and "optimize - Qwen3.8-27B" in out, out[:400]
+    return None
+
+
 def t_failed_llama_runs_are_never_recorded_or_reported_as_success():
     """Two exit codes nobody read. (1) calibrate's decode anchor ran llama-bench through a
     helper that discards the exit code, so a run that printed its row and then crashed was
