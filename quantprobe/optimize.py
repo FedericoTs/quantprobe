@@ -49,7 +49,11 @@ def resolve(a):
     # recipe step, so `optimize --model qwen3.8-27b` (which plan resolves to the measured
     # Qwen3.8-27B) silently optimized a generic 13B "custom model".
     mdl = getattr(a, "model", None)
-    m = dict(planmod.MODELS[mdl]) if mdl in planmod.MODELS else (planmod.recipe_model(mdl) or {} if mdl else {})
+    m = (
+        dict(planmod.MODELS[mdl])
+        if mdl in planmod.MODELS
+        else (planmod.recipe_model(mdl) or {} if mdl else {})
+    )
     t = a.total or m.get("t") or 13.0
     ac = a.active or m.get("a") or t
     ne = a.always_active or m.get("ne") or (ac if ac >= t * 0.9 else ac * 0.35)

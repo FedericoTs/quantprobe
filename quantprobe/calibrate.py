@@ -194,7 +194,9 @@ def _bench_anchor(model_path, ngl, metric_tokens, llama_dir=None):
     cmd = [binp, "-m", model_path, "-ngl", str(ngl), "-n", str(metric_tokens), "-p", "0", "-r", "1"]
     with ClockSampler() as clk:
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", check=False, timeout=1800)
+            p = subprocess.run(
+                cmd, capture_output=True, text=True, errors="replace", check=False, timeout=1800
+            )
         except Exception as e:
             return None, f"llama-bench could not run ({type(e).__name__}) - anchor skipped"
     # A run that did not complete is not a measurement. llama-bench prints its row as each test
