@@ -2634,12 +2634,11 @@ def build_rows(args):
     }
 
 
-def run(args):
-    px = build_rows(args)
-    inp, hwd = px["inputs"], px["hw"]
-    ne, moe, ctx, kvp, nlay = inp["ne"], inp["moe"], inp["ctx"], inp["kvp"], inp["nlay"]
-    vc, rb = hwd["vc"], hwd["rb"]
-    size, act, q, cfgs, ev = px["size"], px["act"], px["q"], px["rows"], px["ev"]
+def _print_rows(args, px):
+    """The header, the model line and the placement table, best row starred."""
+    inp = px["inputs"]
+    ctx, kvp = inp["ctx"], inp["kvp"]
+    size, act, q, cfgs = px["size"], px["act"], px["q"], px["rows"]
     print(
         f"\nquantprobe plan - {inp['model_hint'] or 'custom model'} @ {args.bits:g}-bit "
         f"on {inp['machine_hint'] or 'custom machine'}"
@@ -2653,12 +2652,15 @@ def run(args):
         star = "*" if i == 0 else " "
         w = f"   [{warn}]" if warn else ""
         print(f"  {star} {tps:6.1f} tok/s  {name}{w}")
+
+
+def _print_binding(args, px):
+    """Which resource binds the winning row's token, and the expert-count ceiling of a scanned MoE."""
     best = px["best"]
     # WHICH RESOURCE BINDS (prereg #88). Computed in build_rows, printed directly under the rows,
     # because everything below it - speculation, the IQ warning, the upgrade advisor, the
     # concurrency note - is advice whose payoff is conditional on this answer, and until now the
     # tool asserted all of it unconditionally.
-    cap_find = px["cap"]
     bc = px["bc"]
     rep = binding_report(bc, bits=args.bits, placement=best[0])
     if rep:
@@ -2676,6 +2678,10 @@ def run(args):
         _note = _specmod.expert_ceiling_note(_sp)
         if _note:
             print(_note)
+
+
+def _print_speculation_topline():
+    """The novel-vs-copy caveat, printed before any speculation number (D-10)."""
     # Speculation reality, TOP-LINE (first external replication, u/MoneroApe: the buried version
     # of this note cost him a debugging session - the drafter silently produced 0 drafts on a
     # novel prompt, exactly as D-10 measured, and the warning was ten paragraphs down).
@@ -2684,6 +2690,13 @@ def run(args):
         " quoting)\n  - on novel generation the ngram drafter produces 0 drafts and changes"
         " nothing (D-10,\n  independently replicated on an RTX 3090). Details below."
     )
+
+
+def _print_run_line(args, px):
+    """The command to run, with the prefill and thread flags it carries. Returns the -b/-ub flags."""
+    best = px["best"]
+    ne, moe = px["inputs"]["ne"], px["inputs"]["moe"]
+    vc = px["hw"]["vc"]
     # Prefill lever, appended only where the measurement says it pays (host-resident weights with
     # VRAM headroom). Not part of the law: `evaluate` is untouched and no anchor can move.
     ub = ubatch_flags(best[0], moe_vram_resident_gb(ne, args.bits, moe), vc)
@@ -2698,6 +2711,12 @@ def run(args):
             " auto-detect may pick\n           physical-only and cost 2x on CPU-bound decode -"
             " verify with your fork if unsure)"
         )
+    return ub
+
+
+def _print_iq_warning(args, px):
+    """The I-quant warning, bounded by what the RAM weight read costs on this row."""
+    best, bc = px["best"], px["bc"]
     # I-quant files on a host tier: measured 2.7x slower than K-quants at the same size
     # (pre-registration #31: IQ3_XS 10.6 GB/s vs Q2_K 28.4 / Q4_K_M 29.7 on pure-CPU decode).
     # The warning fires only when weights actually land on the CPU - in VRAM the IQ formats
@@ -2734,6 +2753,13 @@ def run(args):
                     f" re-downloading the model would buy you almost nothing. The 2.7x is real"
                     f"\n  and it is not what limits you: see the binding constraint above."
                 )
+
+
+def _print_phase_and_workload(args, px):
+    """Prefill-vs-decode advice and the workload frontier."""
+    best, cfgs = px["best"], px["rows"]
+    ne, moe = px["inputs"]["ne"], px["inputs"]["moe"]
+    vc = px["hw"]["vc"]
     ph = phase_advice(
         best[0], cfgs, vram_resident_gb=moe_vram_resident_gb(ne, args.bits, moe), vc=vc
     )
@@ -2805,6 +2831,11 @@ def run(args):
             print("  here (pre-registration #29): the second question against a 2k-token document")
             print("  pays 183 ms of prompt time instead of 5381 - 29x - because the document KV is")
             print("  reused and only the new question is processed. Restarting the server is cold.")
+
+
+def _print_prefill_lever(px, ub):
+    """What the emitted ubatch is worth, quoted only where it was measured."""
+    best = px["best"]
     if ub:
         # The +73% is a property of the PLACEMENT it was measured on (-ot exps=CPU, prereg #19),
         # not of the flags. This paragraph used to print it unconditionally under every sized
@@ -2867,6 +2898,12 @@ def run(args):
                 f"flag LOSES 39% (prereg #19 P-2), so the batch is sized against VRAM "
                 f"headroom and capped at 2048 outside the measured tier."
             )
+
+
+def _print_depth_fit_and_speculation(args, px):
+    """Depth-scope and fit notes, then speculation advice with this row's own ceilings."""
+    best, bc = px["best"], px["bc"]
+    moe, ctx = px["inputs"]["moe"], px["inputs"]["ctx"]
     dsw = depth_scope_warning(best[0], moe, ctx)
     if dsw:
         print(f"\n  {dsw}")
@@ -2924,6 +2961,12 @@ def run(args):
                     f"READS only; measured gains are below\n  this and MoE offload pays a union "
                     f"tax on top.)"
                 )
+
+
+def _print_upgrades(px):
+    """Upgrades that pay, upgrades that cannot (with their caps), and the tier-boundary advisor."""
+    best, bc, cap_find, ev = px["best"], px["bc"], px["cap"], px["ev"]
+    rb = px["hw"]["rb"]
     # UPGRADE ADVISOR - same 8% gate, same three levers, but the counterfactual now shares the
     # baseline's arguments instead of re-spelling a subset of them (see upgrade_advisor).
     alts = upgrade_advisor(ev, best[1], rb)
@@ -2991,6 +3034,12 @@ def run(args):
                 f"and f16 KV OOMs past ~7k on 6GB\n  where q8_0 runs; E-10 niche-domain "
                 f"caveat applies."
             )
+
+
+def _print_footer(px):
+    """The layer-count note, the concurrency caveat and the estimate band."""
+    moe, nlay = px["inputs"]["moe"], px["inputs"]["nlay"]
+    vc, bc = px["hw"]["vc"], px["bc"]
     # Fires only when the layer count is genuinely unknown. It used to test args.n_layer - the raw
     # CLI flag - and so told users to "re-run with --gguf to unlock it" while the exact -ot flags
     # for layers 10-47 sat printed directly above, because presets supply `nl` through the same
@@ -3024,3 +3073,20 @@ def run(args):
         "\n  (eta bands fitted from published measurements; estimates +/-25%. "
         f"Hybrid needs mmap off ({NO_MMAP}).)"
     )
+
+
+def run(args):
+    """Print the plan. build_rows computes every number; each _print_* helper prints one
+    section from `px`, in this order. Helpers call the module's functions by name, so a test
+    that replaces e.g. plan.speculation_advice before calling plan.run is honoured."""
+    px = build_rows(args)
+    _print_rows(args, px)
+    _print_binding(args, px)
+    _print_speculation_topline()
+    ub = _print_run_line(args, px)
+    _print_iq_warning(args, px)
+    _print_phase_and_workload(args, px)
+    _print_prefill_lever(px, ub)
+    _print_depth_fit_and_speculation(args, px)
+    _print_upgrades(px)
+    _print_footer(px)
